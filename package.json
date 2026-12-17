@@ -1,0 +1,24 @@
+{
+  "name": "hisu",
+  "version": "2.0.0",
+  "private": true,
+  "description": "HISU \u2014 Paisa ka Pooraa Hisaab",
+  "scripts": {
+    "build:content": "node scripts/build-content.mjs",
+    "verify": "node scripts/verify.mjs",
+    "cap:sync": "npx cap sync android",
+    "cap:open": "npx cap open android",
+    "build": "node scripts/build-content.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/local-notifications": "^6.0.0",
+    "@capacitor/filesystem": "^6.0.0",
+    "@capacitor/share": "^6.0.0",
+    "@capacitor/app": "^6.0.0"
+  }
+}

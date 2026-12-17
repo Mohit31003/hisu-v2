@@ -1,0 +1,38 @@
+name: Finance digest
+
+on:
+  schedule:
+    - cron: '30 2 * * *'    # 8:00 AM IST
+    - cron: '30 12 * * *'   # 6:00 PM IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch news
+        run: node scripts/news.mjs
+
+      - name: Rebuild content
+        run: node scripts/build-content.mjs
+
+      - name: Commit
+        run: |
+          git config user.name "HISU bot"
+          git config user.email "bot@hisu.app"
+          git add content/news src/data src/js/data/bundled-content.js
+          if git diff --staged --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "chore: news digest [skip ci]"
+            git push
+          fi

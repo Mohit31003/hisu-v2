@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HISU Admin</title>
+<style>
+  :root { --teal:#0f766e; --teal-dark:#0b5d56; --soft:#e6f4f1; --ink:#12211f; --muted:#6b7c7a;
+          --bg:#f4f7f6; --surface:#fff; --line:#e2eae8; --danger:#c2410c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif; font-size:15px; }
+  header { position:sticky; top:0; background:var(--bg); padding:12px 16px; display:flex; align-items:center; gap:10px; z-index:20; border-bottom:1px solid var(--line); }
+  .logo { width:30px; height:30px; border-radius:9px; background:var(--teal); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; }
+  header h1 { font-size:15px; margin:0; flex:1; }
+  .badge { font-size:10px; font-weight:800; padding:4px 9px; border-radius:999px; background:#fef3c7; color:#92400e; }
+  .badge.on { background:var(--soft); color:var(--teal-dark); }
+  main { padding:14px 16px 60px; max-width:640px; margin:0 auto; }
+  .tabbar { display:flex; gap:6px; background:#eef3f1; border-radius:14px; padding:4px; margin-bottom:14px; overflow-x:auto; }
+  .tab { flex:1 0 auto; border:0; background:none; font-family:inherit; font-size:12px; font-weight:800; padding:9px 12px; border-radius:11px; color:var(--muted); cursor:pointer; }
+  .tab.on { background:#fff; color:var(--teal-dark); box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:10px; }
+  .card h2 { font-size:13px; margin:0 0 8px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  label { display:block; margin-bottom:8px; }
+  label span { display:block; font-size:11px; font-weight:700; color:var(--muted); margin-bottom:4px; }
+  input, textarea, select { width:100%; padding:10px 11px; border:1px solid var(--line); border-radius:10px; font-family:inherit; font-size:14px; background:#fff; color:var(--ink); }
+  textarea { min-height:70px; resize:vertical; }
+  button.btn { border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 13px; font-family:inherit; font-size:12.5px; font-weight:800; cursor:pointer; color:var(--ink); }
+  button.primary { background:var(--teal); border-color:var(--teal); color:#fff; }
+  button.danger { color:var(--danger); border-color:#f3d3c6; }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .item { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .item:last-child { border-bottom:0; }
+  .item-main { flex:1; min-width:0; }
+  .item-t { font-size:13px; font-weight:750; }
+  .item-s { font-size:11px; color:var(--muted); margin-top:2px; }
+  .msg { font-size:12px; margin-top:8px; color:var(--muted); }
+  .msg.ok { color:var(--teal-dark); font-weight:700; }
+  .msg.err { color:var(--danger); font-weight:700; }
+  .empty { text-align:center; color:var(--muted); font-size:13px; padding:16px 8px; }
+  .back { border:0; background:none; font-family:inherit; font-size:13px; font-weight:800; color:var(--teal); cursor:pointer; padding:0 0 10px; }
+  .hint { font-size:11.5px; color:var(--muted); line-height:1.5; }
+  .chip { font-size:10px; font-weight:800; padding:3px 8px; border-radius:999px; background:var(--soft); color:var(--teal-dark); }
+  .chip.draft { background:#fef3c7; color:#92400e; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">H</div>
+  <h1>HISU Admin</h1>
+  <span class="badge" id="badge">Demo</span>
+</header>
+<main id="app"></main>
+
+<script>
+/* ---------------- storage / config ---------------- */
+const CFG_KEY = 'hisu_admin_cfg';
+let cfg = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+const saveCfg = () => localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+
+const app = document.getElementById('app');
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* ---------------- github api ---------------- */
+function repo() { return cfg.repo || 'Mohit31003/Hisu-app-v2'; }
+function token() { return cfg.token || ''; }
+function headers() {
+  return { Authorization: 'Bearer ' + token(), Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' };
+}
+const API = () => 'https://api.github.com/repos/' + repo() + '/contents/';
+const shaCache = {};
+
+async function apiGet(path) {
+  const res = await fetch(API() + path + '?ref=' + (cfg.branch || 'main'), { headers: headers() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('read ' + res.status);
+  const j = await res.json();
+  shaCache[path] = j.sha;
+  return JSON.parse(atob(j.content.replace(/\n/g, '')));
+}
+
+async function apiPut(path, obj, message) {
+  let sha = shaCache[path];
+  if (!sha) { const cur = await apiGet(path); sha = cur ? shaCache[path] : null; }
+  const body = { message: message || 'content update', content: btoa(unescape(encodeURIComponent(JSON.stringify(obj, null, 2) + '\n'))) };
+  if (sha) body.sha = sha;
+  const res = await fetch(API() + path, { method: 'PUT', headers: headers(), body: JSON.stringify(body) });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(res.status + ' ' + (e.message || 'failed')); }
+  const j = await res.json();
+  shaCache[path] = j.content ? j.content.sha : null;
+}
+
+async function apiPutRaw(path, base64, message) {
+  const body = { message: message || 'media upload', content: base64 };
+  if (shaCache[path]) body.sha = shaCache[path];
+  const res = await fetch(API() + path, { method: 'PUT', headers: headers(), body: JSON.stringify(body) });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(res.status + ' ' + (e.message || 'failed')); }
+  const j = await res.json();
+  shaCache[path] = j.content ? j.content.sha : null;
+  return j;
+}
+
+async function save(path, obj, label, msgEl) {
+  if (!token()) {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = path.split('/').pop(); a.click();
+    if (msgEl) { msgEl.className = 'msg ok'; msgEl.textContent = 'Demo: file download hui. Token daalo to seedha publish hoga.'; }
+    return false;
+  }
+  if (msgEl) { msgEl.className = 'msg'; msgEl.textContent = 'Publishing…'; }
+  try {
+    await apiPut(path, obj, label);
+    if (msgEl) { msgEl.className = 'msg ok'; msgEl.textContent = 'Published. Sync 1-2 min me live.'; }
+    return true;
+  } catch (e) {
+    if (msgEl) { msgEl.className = 'msg err'; msgEl.textContent = 'Fail: ' + e.message; }
+    return false;
+  }
+}
+
+/* ---------------- loaders (demo ke liye local) ---------------- */
+const cache = {};
+async function loadJson(path, localFallback, key) {
+  if (cache[key]) return cache[key];
+  if (token()) {
+    try { const d = await apiGet(path); if (d) { cache[key] = d; return d; } } catch (e) {}
+  }
+  try {
+    const res = await fetch(localFallback + '?t=' + Date.now());
+    if (res.ok) { const d = await res.json(); cache[key] = d; return d; }
+  } catch (e) {}
+  return { items: [] };
+}
+const loadLessons = async () => {
+  if (cache.lessons) return cache.lessons;
+  try { const r = await fetch('./src/data/lessons.json?t=' + Date.now()); if (r.ok) { cache.lessons = await r.json(); return cache.lessons; } } catch (e) {}
+  return { items: [] };
+};
+const loadPosts = () => loadJson('content/blog/posts.json', './content/blog/posts.json', 'posts');
+const loadNews = () => loadJson('content/news/news.json', './content/news/news.json', 'news');
+const loadNotices = () => loadJson('content/notices.json', './content/notices.json', 'notices');
+const loadBanks = () => loadJson('content/rates/banks.json', './content/rates/banks.json', 'banks');
+const loadRateFile = (id) => loadJson('content/rates/' + id + '.json', './content/rates/' + id + '.json', 'rate-' + id);
+
+/* ---------------- router ---------------- */
+let tab = 'learn';
+const routes = {};
+
+function go(name, arg) {
+  if (routes[name]) { routes[name](arg); window.scrollTo(0, 0); }
+  setBadge();
+}
+function setBadge() {
+  const b = $('badge');
+  b.textContent = token() ? 'Connected' : 'Demo';
+  b.className = 'badge' + (token() ? ' on' : '');
+}
+
+const TABS = [
+  { id: 'learn', label: 'Learn' },
+  { id: 'blog', label: 'Blog' },
+  { id: 'news', label: 'News' },
+  { id: 'rates', label: 'Rates' },
+  { id: 'notices', label: 'Notices' },
+  { id: 'system', label: 'System' }
+];
+
+function tabbar() {
+  return `<div class="tabbar">${TABS.map((t) => `<button class="tab ${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.label}</button>`).join('')}</div>`;
+}
+function wireTabs() {
+  document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; go(tab); }));
+}
+
+/* ---------------- LEARN ---------------- */
+routes.learn = async () => {
+  const d = await loadLessons();
+  const items = d.items || [];
+  app.innerHTML = `${tabbar()}
+    <div class="card"><h2>Lessons</h2>
+      <div class="hint">${items.length} lessons. Ye content/lessons/&lt;id&gt;/article.json se aata hai.</div>
+    </div>
+    ${items.slice(0, 60).map((l) => `
+      <div class="card">
+        <div class="item" style="border:0;padding:0;">
+          <div class="item-main">
+            <div class="item-t">${esc(l.title)}</div>
+            <div class="item-s">${esc(l.category || '')} · ${esc(l.instrument || '')}</div>
+          </div>
+          <button class="btn" data-edit-lesson="${esc(l.id)}">Edit</button>
+        </div>
+      </div>`).join('')}`;
+  wireTabs();
+  document.querySelectorAll('[data-edit-lesson]').forEach((b) => b.addEventListener('click', () => go('lessonEdit', b.dataset.editLesson)));
+};
+
+routes.lessonEdit = async (id) => {
+  const d = await loadLessons();
+  const l = (d.items || []).filter((x) => x.id === id)[0];
+  if (!l) { go('learn'); return; }
+  app.innerHTML = `<button class="back" data-back="learn">‹ Learn</button>
+    <div class="card">
+      <label><span>Title</span><input id="lTitle" value="${esc(l.title)}" /></label>
+      <label><span>One line</span><input id="lOne" value="${esc(l.oneLine || '')}" /></label>
+      <label><span>How it works</span><textarea id="lHow">${esc(l.how || '')}</textarea></label>
+      <label><span>The numbers</span><textarea id="lNum">${esc(l.numbers || '')}</textarea></label>
+      <label><span>Good for</span><textarea id="lSuits">${esc(l.suits || '')}</textarea></label>
+      <label><span>Not for</span><textarea id="lNot">${esc(l.notSuits || '')}</textarea></label>
+      <label><span>Watch out</span><textarea id="lWatch">${esc(l.watch || '')}</textarea></label>
+      <div class="btns"><button class="btn primary" id="lSave">Publish</button></div>
+      <div class="msg" id="lMsg"></div>
+    </div>`;
+  $('lSave').addEventListener('click', async () => {
+    const next = { ...l, title: $('lTitle').value, oneLine: $('lOne').value, how: $('lHow').value, numbers: $('lNum').value, suits: $('lSuits').value, notSuits: $('lNot').value, watch: $('lWatch').value };
+    const ok = await save('content/lessons/' + id + '/article.json', next, 'lesson: ' + next.title, $('lMsg'));
+    if (ok) { cache.lessons = null; setTimeout(() => go('learn'), 700); }
+  });
+  document.querySelector('[data-back]').addEventListener('click', () => go('learn'));
+};
+
+/* ---------------- BLOG ---------------- */
+routes.blog = async () => {
+  const d = await loadPosts();
+  const items = (d.items || []).slice().sort((a, b) => String(b.publishedOn || '').localeCompare(String(a.publishedOn || '')));
+  app.innerHTML = `${tabbar()}
+    <div class="card"><div class="btns"><button class="btn primary" id="pNew">+ New post</button></div></div>
+    ${items.map((p) => `
+      <div class="card">
+        <div class="item" style="border:0;padding:0;">
+          <div class="item-main">
+            <div class="item-t">${esc(p.title)}</div>
+            <div class="item-s">${esc(p.tag || '')} · ${esc(p.publishedOn || '')}</div>
+          </div>
+          <span class="chip ${p.status === 'draft' ? 'draft' : ''}">${p.status === 'draft' ? 'Draft' : 'Live'}</span>
+        </div>
+        <div class="btns" style="margin-top:8px;">
+          <button class="btn" data-edit-post="${esc(p.id)}">Edit</button>
+          <button class="btn danger" data-del-post="${esc(p.id)}">Delete</button>
+        </div>
+      </div>`).join('')}`;
+  wireTabs();
+  $('pNew').addEventListener('click', () => go('postEdit', null));
+  document.querySelectorAll('[data-edit-post]').forEach((b) => b.addEventListener('click', () => go('postEdit', b.dataset.editPost)));
+  document.querySelectorAll('[data-del-post]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Delete this post?')) return;
+    const out = JSON.parse(JSON.stringify(d));
+    out.items = (out.items || []).filter((x) => x.id !== b.dataset.delPost);
+    const ok = await save('content/blog/posts.json', out, 'delete post', null);
+    if (ok) { cache.posts = null; go('blog'); }
+  }));
+};
+
+routes.postEdit = async (id) => {
+  const d = await loadPosts();
+  const p = id ? (d.items || []).filter((x) => x.id === id)[0] : null;
+  const post = p || { id: '', title: '', tag: 'DEALS', cover: '', coverEmoji: '📄', coverTint: '#0f766e', author: 'HISU Team', readMinutes: 4, publishedOn: today(), status: 'draft', intro: '', sections: [{ h: '', p: '' }], takeaway: '', cta: { label: '', url: '', partner: false } };
+  let sections = (post.sections || []).slice();
+  let cover = post.cover || '';
+
+  const paint = () => {
+    app.innerHTML = `<button class="back" data-back="blog">‹ Blog</button>
+      <div class="card">
+        <label><span>Title</span><input id="pTitle" value="${esc(post.title)}" /></label>
+        <div class="row2">
+          <label><span>Tag</span><select id="pTag">${['DEALS','INVESTING','BUDGETING','TAX','GUIDE'].map((t) => `<option ${t === post.tag ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label><span>Status</span><select id="pStatus"><option value="draft" ${post.status === 'draft' ? 'selected' : ''}>Draft</option><option value="live" ${post.status !== 'draft' ? 'selected' : ''}>Live</option></select></label>
+        </div>
+        <div class="row2">
+          <label><span>Read time (min)</span><input id="pMin" type="number" value="${post.readMinutes || 4}" /></label>
+          <label><span>Date</span><input id="pDate" type="date" value="${esc(post.publishedOn || today())}" /></label>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Cover</h2>
+        ${cover ? `<img src="${esc(cover)}" style="width:100%;border-radius:10px;margin-bottom:8px;" />` : '<div class="empty">No image</div>'}
+        <input id="pFile" type="file" accept="image/*" />
+        <div class="msg" id="pMsg"></div>
+      </div>
+      <div class="card"><label><span>Intro</span><textarea id="pIntro">${esc(post.intro)}</textarea></label></div>
+      <div class="card">
+        <h2>Sections</h2>
+        ${sections.map((s, i) => `<div style="margin-bottom:10px;">
+          <label><span>Heading ${i + 1}</span><input data-h="${i}" value="${esc(s.h)}" /></label>
+          <label><span>Paragraph</span><textarea data-p="${i}">${esc(s.p)}</textarea></label>
+          ${sections.length > 1 ? `<button class="btn danger" data-rms="${i}">Remove</button>` : ''}
+        </div>`).join('')}
+        <button class="btn" id="pAddSec">+ Add section</button>
+      </div>
+      <div class="card">
+        <label><span>Key takeaway</span><input id="pTake" value="${esc(post.takeaway || '')}" /></label>
+        <div class="row2">
+          <label><span>CTA text</span><input id="pCtaLabel" value="${esc((post.cta || {}).label || '')}" /></label>
+          <label><span>CTA link</span><input id="pCtaUrl" value="${esc((post.cta || {}).url || '')}" /></label>
+        </div>
+      </div>
+      <div class="card"><div class="btns"><button class="btn primary" id="pSave">Publish</button></div><div class="msg" id="msg"></div></div>`;
+
+    document.querySelector('[data-back]').addEventListener('click', () => go('blog'));
+    $('pAddSec').addEventListener('click', () => { collect(); sections.push({ h: '', p: '' }); paint(); });
+    document.querySelectorAll('[data-rms]').forEach((b) => b.addEventListener('click', () => { collect(); sections.splice(Number(b.dataset.rms), 1); paint(); }));
+
+    $('pFile').addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const msg = $('pMsg');
+      if (!token()) { msg.className = 'msg err'; msg.textContent = 'Token chahiye image upload ke liye.'; return; }
+      if (f.size > 1024 * 1024) { msg.className = 'msg err'; msg.textContent = '1 MB se chhoti image chuno'; return; }
+      msg.className = 'msg'; msg.textContent = 'Uploading…';
+      try {
+        const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(f); });
+        const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+        const fname = (post.id || slug($('pTitle').value || 'post')) + '-' + Date.now() + '.' + ext;
+        const path = 'content/blog/media/' + fname;
+        await apiPutRaw(path, b64, 'media: ' + fname);
+        cover = 'https://raw.githubusercontent.com/' + repo() + '/' + (cfg.branch || 'main') + '/' + path;
+        msg.className = 'msg ok'; msg.textContent = 'Uploaded';
+        paint();
+      } catch (err) { msg.className = 'msg err'; msg.textContent = 'Fail: ' + err.message; }
+    });
+
+    function collect() {
+      sections = sections.map((s, i) => ({
+        h: (document.querySelector('[data-h="' + i + '"]') || {}).value || '',
+        p: (document.querySelector('[data-p="' + i + '"]') || {}).value || ''
+      }));
+    }
+
+    $('pSave').addEventListener('click', async () => {
+      collect();
+      const title = $('pTitle').value.trim();
+      if (!title) { $('msg').className = 'msg err'; $('msg').textContent = 'Title daalo'; return; }
+      const id2 = post.id || slug(title);
+      const item = {
+        id: id2, title, tag: $('pTag').value, cover, coverEmoji: post.coverEmoji || '📄',
+        coverTint: post.coverTint || '#0f766e', author: 'HISU Team',
+        readMinutes: Number($('pMin').value) || 4, publishedOn: $('pDate').value || today(),
+        status: $('pStatus').value, intro: $('pIntro').value.trim(),
+        sections: sections.filter((s) => s.h || s.p), takeaway: $('pTake').value.trim(),
+        cta: { label: $('pCtaLabel').value.trim(), url: $('pCtaUrl').value.trim(), partner: false }
+      };
+      const out = JSON.parse(JSON.stringify(d));
+      out.items = out.items || [];
+      const i = out.items.findIndex((x) => x.id === id2);
+      if (i >= 0) out.items[i] = item; else out.items.unshift(item);
+      out.updatedOn = today();
+      const ok = await save('content/blog/posts.json', out, 'post: ' + title, $('msg'));
+      if (ok) { cache.posts = null; setTimeout(() => go('blog'), 700); }
+    });
+  };
+  paint();
+};
+
+const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
+
+/* ---------------- NEWS ---------------- */
+routes.news = async () => {
+  const d = await loadNews();
+  const items = d.items || [];
+  app.innerHTML = `${tabbar()}
+    <div class="card"><h2>News</h2><div class="hint">${items.length} items. Auto-digest roz 8 AM aur 6 PM par chalta hai.</div></div>
+    ${items.map((n, i) => `<div class="card"><div class="item" style="border:0;padding:0;">
+      <div class="item-main"><div class="item-t">${esc(n.title)}</div><div class="item-s">${esc(n.source || '')}</div></div>
+      <button class="btn danger" data-del-news="${i}">Delete</button>
+    </div></div>`).join('')}`;
+  wireTabs();
+  document.querySelectorAll('[data-del-news]').forEach((b) => b.addEventListener('click', async () => {
+    const out = JSON.parse(JSON.stringify(d));
+    out.items = (out.items || []).filter((x, i) => i !== Number(b.dataset.delNews));
+    const ok = await save('content/news/news.json', out, 'delete news', null);
+    if (ok) { cache.news = null; go('news'); }
+  }));
+};
+
+/* ---------------- RATES ---------------- */
+const RATE_FILES = ['banks', 'cards', 'loans', 'savings', 'insurance'];
+
+routes.rates = async () => {
+  app.innerHTML = `${tabbar()}
+    <div class="card"><h2>Rate categories</h2>
+      <div class="hint">Naya category banao - app ke Best Rates tab me khud aa jayega.</div>
+      <div class="btns" style="margin-top:8px;"><button class="btn primary" id="newCat">+ New category</button></div>
+    </div>
+    ${RATE_FILES.map((f) => `<div class="card"><div class="item" style="border:0;padding:0;">
+      <div class="item-main"><div class="item-t">${esc(f.charAt(0).toUpperCase() + f.slice(1))}</div><div class="item-s">content/rates/${f}.json</div></div>
+      <button class="btn" data-open-rate="${f}">Edit</button>
+    </div></div>`).join('')}`;
+  wireTabs();
+  $('newCat').addEventListener('click', async () => {
+    const name = prompt('Category ka naam (jaise Gold loans)');
+    if (!name) return;
+    const id = slug(name);
+    const body = { id, title: name, updatedOn: today(), sortDir: 'desc', items: [] };
+    const ok = await save('content/rates/' + id + '.json', body, 'new rate category: ' + name, null);
+    if (ok) { RATE_FILES.push(id); alert('Category bani. Ab rows add karo.'); go('rates'); }
+    else alert('Demo mode: file download hui - repo me daal do');
+  });
+  document.querySelectorAll('[data-open-rate]').forEach((b) => b.addEventListener('click', () => go('rateEdit', b.dataset.openRate)));
+};
+
+routes.rateEdit = async (id) => {
+  const d = await loadRateFile(id);
+  const isBanks = Array.isArray(d.banks);
+  const rows = isBanks ? d.banks : (d.items || []);
+  app.innerHTML = `<button class="back" data-back="rates">‹ Rates</button>
+    <div class="card"><h2>${esc(id)}</h2><div class="hint">${rows.length} rows</div></div>
+    ${rows.map((r, i) => `<div class="card">
+      <div class="item" style="border:0;padding:0;">
+        <div class="item-main"><div class="item-t">${esc(r.name)}</div><div class="item-s">${esc(r.sub || '')} · ${esc(r.highlight || '')}</div></div>
+      </div>
+      <div class="btns" style="margin-top:8px;">
+        <button class="btn" data-edit-row="${i}">Edit</button>
+        <button class="btn danger" data-del-row="${i}">Delete</button>
+      </div>
+    </div>`).join('')}
+    <div class="card"><div class="btns"><button class="btn primary" id="addRow">+ Add row</button></div></div>
+    <div class="card" id="rowForm" hidden></div>`;
+
+  document.querySelector('[data-back]').addEventListener('click', () => go('rates'));
+
+  const openForm = (idx) => {
+    const row = idx == null ? { name: '', sub: '', highlight: '', score: 0 } : rows[idx];
+    const box = $('rowForm');
+    box.hidden = false;
+    box.innerHTML = `<h2>${idx == null ? 'New row' : 'Edit row'}</h2>
+      <label><span>Name</span><input id="rName" value="${esc(row.name)}" /></label>
+      <label><span>Sub line</span><input id="rSub" value="${esc(row.sub || '')}" /></label>
+      <div class="row2">
+        <label><span>Highlight</span><input id="rHigh" value="${esc(row.highlight || '')}" placeholder="7.75%" /></label>
+        <label><span>Score (sort)</span><input id="rScore" type="number" step="0.01" value="${esc(row.score || 0)}" /></label>
+      </div>
+      <div class="btns"><button class="btn primary" id="rSave">Save</button></div>
+      <div class="msg" id="rMsg"></div>`;
+    $('rSave').addEventListener('click', async () => {
+      const next = { ...row, name: $('rName').value, sub: $('rSub').value, highlight: $('rHigh').value, score: Number($('rScore').value) || 0, id: row.id || slug($('rName').value) };
+      const out = JSON.parse(JSON.stringify(d));
+      if (isBanks) {
+        out.banks = out.banks || [];
+        if (idx == null) out.banks.push(next); else out.banks[idx] = next;
+      } else {
+        out.items = out.items || [];
+        if (idx == null) out.items.push(next); else out.items[idx] = next;
+      }
+      out.updatedOn = today();
+      const ok = await save('content/rates/' + id + '.json', out, 'rate row: ' + next.name, $('rMsg'));
+      if (ok) { cache['rate-' + id] = null; setTimeout(() => go('rateEdit', id), 700); }
+    });
+  };
+
+  document.querySelectorAll('[data-edit-row]').forEach((b) => b.addEventListener('click', () => openForm(Number(b.dataset.editRow))));
+  document.querySelectorAll('[data-del-row]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Delete this row?')) return;
+    const i = Number(b.dataset.delRow);
+    const out = JSON.parse(JSON.stringify(d));
+    if (isBanks) out.banks = out.banks.filter((x, k) => k !== i);
+    else out.items = out.items.filter((x, k) => k !== i);
+    const ok = await save('content/rates/' + id + '.json', out, 'delete row', null);
+    if (ok) { cache['rate-' + id] = null; go('rateEdit', id); }
+  }));
+  $('addRow').addEventListener('click', () => openForm(null));
+};
+
+/* ---------------- NOTICES ---------------- */
+routes.notices = async () => {
+  const d = await loadNotices();
+  const items = d.items || [];
+  app.innerHTML = `${tabbar()}
+    <div class="card"><h2>New notice</h2>
+      <label><span>Title</span><input id="nTitle" /></label>
+      <label><span>Body</span><textarea id="nBody"></textarea></label>
+      <div class="btns"><button class="btn primary" id="nSave">Publish</button></div>
+      <div class="msg" id="nMsg"></div>
+    </div>
+    ${items.map((n, i) => `<div class="card"><div class="item" style="border:0;padding:0;">
+      <div class="item-main"><div class="item-t">${esc(n.title)}</div><div class="item-s">${esc(n.body || '')}</div></div>
+      <button class="btn danger" data-del-note="${i}">Delete</button>
+    </div></div>`).join('')}`;
+  wireTabs();
+  $('nSave').addEventListener('click', async () => {
+    const title = $('nTitle').value.trim();
+    if (!title) return;
+    const out = JSON.parse(JSON.stringify(d));
+    out.items = [{ id: slug(title) + '-' + Date.now(), title, body: $('nBody').value.trim(), publishedOn: today() }].concat(out.items || []);
+    const ok = await save('content/notices.json', out, 'notice: ' + title, $('nMsg'));
+    if (ok) { cache.notices = null; setTimeout(() => go('notices'), 700); }
+  });
+  document.querySelectorAll('[data-del-note]').forEach((b) => b.addEventListener('click', async () => {
+    const out = JSON.parse(JSON.stringify(d));
+    out.items = (out.items || []).filter((x, i) => i !== Number(b.dataset.delNote));
+    const ok = await save('content/notices.json', out, 'delete notice', null);
+    if (ok) { cache.notices = null; go('notices'); }
+  }));
+};
+
+/* ---------------- SYSTEM ---------------- */
+routes.system = async () => {
+  app.innerHTML = `${tabbar()}
+    <div class="card"><h2>Connection</h2>
+      <label><span>Repository (owner/name)</span><input id="cRepo" value="${esc(repo())}" /></label>
+      <label><span>Branch</span><input id="cBranch" value="${esc(cfg.branch || 'main')}" /></label>
+      <label><span>GitHub token</span><input id="cToken" type="password" value="${esc(token())}" placeholder="ghp_..." /></label>
+      <div class="btns"><button class="btn primary" id="cSave">Save</button></div>
+      <div class="msg" id="cMsg"></div>
+      <div class="hint" style="margin-top:8px;">Token ke bina admin demo mode me chalta hai (sirf padh sakte ho).</div>
+    </div>
+    <div class="card"><h2>Backup</h2>
+      <div class="btns">
+        <button class="btn" id="bExp">Export content</button>
+        <button class="btn" id="bImp">Import content</button>
+      </div>
+      <input id="bFile" type="file" accept="application/json" hidden />
+      <div class="msg" id="bMsg"></div>
+    </div>`;
+  wireTabs();
+  $('cSave').addEventListener('click', () => {
+    cfg.repo = $('cRepo').value.trim();
+    cfg.branch = $('cBranch').value.trim() || 'main';
+    cfg.token = $('cToken').value.trim();
+    saveCfg();
+    $('cMsg').className = 'msg ok';
+    $('cMsg').textContent = 'Saved';
+    setBadge();
+  });
+  $('bExp').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'hisu-admin-backup.json'; a.click();
+  });
+  $('bImp').addEventListener('click', () => $('bFile').click());
+  $('bFile').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { try { cfg = JSON.parse(r.result); saveCfg(); $('bMsg').className = 'msg ok'; $('bMsg').textContent = 'Imported'; go('system'); } catch (err) { $('bMsg').className = 'msg err'; $('bMsg').textContent = 'Bad file'; } };
+    r.readAsText(f);
+  });
+};
+
+/* ---------------- boot ---------------- */
+setBadge();
+go('learn');
+</script>
+</body>
+</html>
