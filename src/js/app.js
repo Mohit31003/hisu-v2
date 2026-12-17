@@ -231,24 +231,49 @@ window.FHApp = (() => {
   }
 
   /* ---------------- TOOLS ---------------- */
+  const CAT_COLOR = {
+    Savings: ['#0f766e', '#e6f4f1'],
+    Investment: ['#4f46e5', '#eef0fd'],
+    Tax: ['#be123c', '#fdeef2'],
+    Planning: ['#2563eb', '#eef3fa'],
+    Salary: ['#7c3aed', '#f3f0fb'],
+    Loan: ['#b45309', '#fdf3e6'],
+    Retirement: ['#6d28d9', '#f0eefb']
+  };
+  const CAT_ORDER = ['Savings', 'Investment', 'Tax', 'Planning', 'Salary', 'Loan', 'Retirement'];
+
+  function toolTile(t) {
+    const col = CAT_COLOR[t.category] || ['#0f766e', '#e6f4f1'];
+    return `<button type="button" class="sheet-tile" data-tool="${esc(t.id)}" style="--box-color:${col[0]};--box-soft:${col[1]};">
+      <span class="sheet-tile-box">${t.iconSVG || ''}</span>
+      <span class="sheet-tile-name">${esc(t.shortLabel || t.name)}</span>
+    </button>`;
+  }
+
   function toolsScreen() {
-    const q = (state.toolQuery || '').toLowerCase();
-    const list = tools().filter((t) => !q || (t.name || '').toLowerCase().includes(q) || (t.shortLabel || '').toLowerCase().includes(q) || (t.category || '').toLowerCase().includes(q));
-    const byCat = {};
-    list.forEach((t) => { const c = t.category || 'Other'; (byCat[c] = byCat[c] || []).push(t); });
+    const q = (state.toolQuery || '').trim().toLowerCase();
+    const all = tools();
+    let body = '';
+
+    if (q) {
+      const list = all.filter((t) => [t.name, t.shortLabel, t.category, (t.keywords || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0);
+      body = list.length
+        ? `<div class="sheet-section"><div class="sheet-cat">${list.length} result${list.length === 1 ? '' : 's'}</div><div class="sheet-grid">${list.map(toolTile).join('')}</div></div>`
+        : '<div class="empty-state"><div class="empty-title">Nothing found</div><div class="empty-text">Try a shorter word.</div></div>';
+    } else {
+      const cats = CAT_ORDER.filter((c) => all.some((t) => t.category === c));
+      body = cats.map((c) => `
+        <div class="sheet-section">
+          <div class="sheet-cat" style="color:${(CAT_COLOR[c] || ['#0f766e'])[0]}">${esc(c)}</div>
+          <div class="sheet-grid">${all.filter((t) => t.category === c).map(toolTile).join('')}</div>
+        </div>`).join('');
+    }
 
     return `
       <h1 class="page-title">Tools</h1>
-      <p class="page-sub">${tools().length} calculators</p>
+      <p class="page-sub">${all.length} calculators</p>
       <div class="search-wrap"><input class="search-input" id="toolSearch" placeholder="Search tools" value="${esc(state.toolQuery || '')}" /></div>
-      ${Object.keys(byCat).map((c) => `
-        <div class="sec-head"><span class="sec-title">${esc(c)}</span></div>
-        ${byCat[c].map((t) => `<button class="row" data-tool="${esc(t.id)}">
-          <span class="row-ic">${esc((t.shortLabel || t.name || '').slice(0, 2).toUpperCase())}</span>
-          <span class="row-main"><span class="row-title">${esc(t.name)}</span><span class="row-sub">${esc(t.subtitle || c)}</span></span>
-          <span class="row-arrow">›</span>
-        </button>`).join('')}`).join('')}
-      ${!list.length ? '<div class="card"><div class="empty">No tools found.</div></div>' : ''}
+      ${body}
     `;
   }
 
@@ -357,15 +382,33 @@ window.FHApp = (() => {
   function learning() {
     const list = lessons();
     const catsList = [...new Set(list.map((l) => l.category).filter(Boolean))];
+    const read = safe(() => window.FHStore.reading(), []) || [];
+    const pct = list.length ? Math.round((read.length / list.length) * 100) : 0;
+
     return `
       <div class="tool-head"><button class="back" data-back="1">‹</button><div class="tool-title">Learning</div></div>
-      <p class="page-sub">${list.length} lessons · ${catsList.length} categories</p>
-      ${catsList.map((c) => `<div class="sec-head"><span class="sec-title">${esc(c)}</span></div>
-        ${list.filter((l) => l.category === c).map((l) => `<button class="row" data-lesson="${esc(l.id)}">
-          <span class="row-ic">${esc((l.instrument || l.title || 'L').slice(0, 1).toUpperCase())}</span>
-          <span class="row-main"><span class="row-title">${esc(l.title)}</span><span class="row-sub">${esc(l.oneLine || '')}</span></span>
-          <span class="row-arrow">›</span>
-        </button>`).join('')}`).join('')}
+
+      <div class="tools-card" style="margin-bottom:10px;">
+        <div class="section-label">Your progress</div>
+        <div style="font-size:22px;font-weight:800;color:var(--accent-strong,#0f766e);">${read.length} of ${list.length} lessons</div>
+        <div class="progress" style="margin-top:8px;"><i style="width:${pct}%"></i></div>
+      </div>
+
+      ${catsList.map((c) => {
+        const items = list.filter((l) => l.category === c);
+        const done = items.filter((l) => read.indexOf(l.id) >= 0).length;
+        return `<div class="tools-card" style="margin-bottom:10px;">
+          <div class="section-label">${esc(c)} · ${done}/${items.length}</div>
+          ${items.map((l) => `<button class="rate-row" data-lesson="${esc(l.id)}" style="width:100%;background:none;border:0;font-family:inherit;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border,#e2eae8);">
+            <span style="width:28px;height:28px;border-radius:9px;background:${read.indexOf(l.id) >= 0 ? '#0f766e' : '#e6f4f1'};color:${read.indexOf(l.id) >= 0 ? '#fff' : '#0f766e'};display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex:0 0 28px;">${read.indexOf(l.id) >= 0 ? '✓' : ''}</span>
+            <span style="flex:1;min-width:0;">
+              <span style="display:block;font-size:13px;font-weight:750;">${esc(l.title)}</span>
+              <span style="display:block;font-size:11px;color:var(--muted,#6b7c7a);">${esc(l.oneLine || '')}</span>
+            </span>
+            <span style="color:#6b7c7a;">›</span>
+          </button>`).join('')}
+        </div>`;
+      }).join('')}
     `;
   }
 
